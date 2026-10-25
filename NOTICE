@@ -1,0 +1,13 @@
+DCC-MCP GridCraft independent adapter candidate
+Copyright (c) 2026 DCC-MCP contributors. MIT License (see LICENSE).
+
+Product-private sdk.py, workspace.py, host.py, Core service and synthetic protocol
+regressions are source adaptations of the MIT independent DCC-MCP DeckCraft /
+EffectCraft work, originally derived from dcc-mcp-craft a118abb872dd0c91e3512705c19fb8c887e7008f.
+These copies are local implementation details, not a new shared SDK or a runtime
+dependency on the paused Craft package. No frozen upstream package was modified.
+
+Official GridCraft code is separately MIT OR Apache-2.0 with NOTICE, optional
+font/component and ArtCraft trademark restrictions retained in docs/upstream.
+This wheel does not contain the official app, CLI binary, fonts, artwork or
+third-party workbook. Original shot table data and synthetic fixtures are MIT.
