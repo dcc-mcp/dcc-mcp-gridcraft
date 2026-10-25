@@ -45,6 +45,7 @@ def test_native_attempt_preserves_raw_result_before_oracle_and_separate_cleanup_
 
     monkeypatch.setattr(dcc_mcp_gridcraft, "GridCraftMcpServer", Server)
     monkeypatch.setattr(case, "McpClient", Client)
+    monkeypatch.setattr(case, "owned_children", lambda: set())
     monkeypatch.setattr(case, "owned_child", lambda *_: {"pid": 1, "birth_ticks": 1})
     monkeypatch.setattr(case, "initialize", lambda *_: lambda suffix: suffix)
     report = {"checks": [], "phases": []}

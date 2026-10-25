@@ -35,6 +35,7 @@ class GridCraftMcpServer(DccServerBase):
         enable_checkpoint_persistence=False,
         enable_checkpoint_tools=False,
     ):
+        self.cleanup_errors: list[dict[str, str]] = []
         self.native = NativeSession(SessionConfig(cli=cli, workspace=workspace, timeout=timeout))
         try:
             self.input_receipts = [
@@ -61,9 +62,29 @@ class GridCraftMcpServer(DccServerBase):
             )
             super().__init__(options)
             self.register_builtin_actions(include_bundled=False)
-        except BaseException:
-            self.native.close()
+        except BaseException as primary:
+            self._close_native("constructor", primary)
             raise
+
+    def _close_native(self, phase, primary=None):
+        """Keep a lifecycle failure primary and retain cleanup separately."""
+        try:
+            self.native.close()
+        except BaseException as cleanup:
+            try:
+                message = str(cleanup)[:1500]
+            except BaseException:
+                message = "cleanup error text is unavailable"
+            receipt = {"phase": phase, "type": type(cleanup).__name__, "message": message}
+            self.cleanup_errors.append(receipt)
+            if primary is None:
+                raise
+            # Constructor failure may leave no caller-visible server instance.
+            # The original exception therefore carries the same diagnostics.
+            try:
+                primary.__dict__.setdefault("dcc_mcp_cleanup_errors", []).append(receipt)
+            except Exception:
+                pass
 
     def _run_skill(self, script_path: str, params: Any):
         token = active_server.set(self)
@@ -81,15 +102,18 @@ class GridCraftMcpServer(DccServerBase):
                 self, dcc_ready_probe=lambda: self.native.state == "ready"
             )
             return super().start(**kwargs)
-        except BaseException:
-            self.native.close()
+        except BaseException as primary:
+            self._close_native("start", primary)
             raise
 
     def stop(self, **kwargs):
         try:
-            return super().stop(**kwargs)
-        finally:
-            self.native.close()
+            result = super().stop(**kwargs)
+        except BaseException as primary:
+            self._close_native("stop", primary)
+            raise
+        self._close_native("stop")
+        return result
 
 
 def dispatch(action, **params):

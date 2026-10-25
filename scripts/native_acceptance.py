@@ -40,6 +40,8 @@ def exception_receipt(exc):
         receipt["mcp_response"] = exc.args[0]
     if hasattr(exc, "response"):
         receipt["mcp_response"] = exc.response
+    if getattr(exc, "dcc_mcp_cleanup_errors", None):
+        receipt["cleanup_errors"] = exc.dcc_mcp_cleanup_errors
     return receipt
 
 
@@ -84,42 +86,73 @@ def validate_runtime_provenance(provenance, cli):
     )
 
 
-def owned_child(cli, workspace):
-    """Read metadata only for this process's exact CLI/private-cwd child."""
-    found = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
+def owned_children(proc_root=Path("/proc")):
+    """Read only this process's own task/children records, before PID metadata."""
+    result = set()
+    tasks = list((proc_root / "self/task").iterdir())
+    require(len(tasks) <= 1024, "qualification own task count exceeds1024")
+    for task in tasks:
+        if not task.name.isdecimal():
             continue
         try:
-            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-            if int(fields[1]) != os.getpid():
-                continue
-            if (entry / "exe").resolve(strict=True) != cli or (entry / "cwd").resolve(strict=True) != workspace:
-                continue
-            argv = (entry / "cmdline").read_bytes().split(b"\0")[:-1]
-            if argv != [os.fsencode(cli), b"mcp"]:
-                continue
-            found.append(
-                {
-                    "pid": int(entry.name),
-                    "parent_pid": os.getpid(),
-                    "birth_ticks": int(fields[19]),
-                    "argv": [str(cli), "mcp"],
-                    "private_workspace": workspace.name,
-                }
-            )
-        except (OSError, ValueError, IndexError):
-            continue
-    require(len(found) == 1, "exactly one independently owned official CLI child required")
-    return found[0]
+            raw = (task / "children").read_text()
+        except FileNotFoundError:
+            continue  # An own thread can finish during this bounded snapshot.
+        require(len(raw) <= 16384, "own children record exceeds its byte bound")
+        for value in raw.split():
+            require(value.isdecimal() and int(value) > 0, "invalid own child record")
+            result.add(int(value))
+    require(len(result) <= 1024, "qualification own child count exceeds1024")
+    return result
 
 
-def child_released(identity):
-    try:
-        fields = Path(f"/proc/{identity['pid']}/stat").read_text().rsplit(")", 1)[1].split()
-        return int(fields[19]) != identity["birth_ticks"]
-    except (OSError, ValueError, IndexError):
-        return True
+def _own(pid, proc_root):
+    require(pid in owned_children(proc_root), "PID is no longer a direct own child; no metadata lookup allowed")
+
+
+def owned_child(cli, workspace, before, receipt, persist, proc_root=Path("/proc")):
+    """Prove a new direct child before each bounded metadata lookup."""
+    after = owned_children(proc_root)
+    receipt.update(
+        own_children_before=sorted(before), own_children_after=sorted(after), new_children=sorted(after - before)
+    )
+    persist()
+    require(len(after - before) == 1, "exactly one newly owned official CLI child required")
+    pid = next(iter(after - before))
+    entry = proc_root / str(pid)
+    _own(pid, proc_root)
+    raw = (entry / "stat").read_text()
+    require(len(raw) <= 16384, "owned child stat exceeds its byte bound")
+    fields = raw.rsplit(")", 1)[-1].split()
+    require(len(fields) >= 20, "owned child stat is incomplete")
+    parent, birth = int(fields[1]), int(fields[19])
+    receipt.update(pid=pid, parent_pid=parent, birth_ticks=birth, private_workspace=workspace.name, stat_snapshot=raw)
+    persist()
+    require(parent == os.getpid() and birth > 0, "owned child parent or birth differs")
+    _own(pid, proc_root)
+    executable = (entry / "exe").readlink()
+    receipt["executable"] = str(executable)
+    persist()
+    _own(pid, proc_root)
+    cwd = (entry / "cwd").readlink()
+    receipt["cwd"] = str(cwd)
+    persist()
+    require(executable == cli and cwd == workspace, "owned child executable/private cwd differs")
+    _own(pid, proc_root)
+    raw_argv = (entry / "cmdline").read_bytes()
+    require(len(raw_argv) <= 16384, "owned CLI argv exceeds its byte bound")
+    argv = raw_argv.split(b"\0")[:-1]
+    receipt["argv"] = [os.fsdecode(value) for value in argv]
+    persist()
+    require(argv == [os.fsencode(cli), b"mcp"], "owned child argv differs from exact headless launch")
+    receipt["identity_verified"] = True
+    persist()
+
+
+def child_released(identity, proc_root=Path("/proc")):
+    # Never look up the old PID's metadata after it leaves our child set: it
+    # may have been reused by an unrelated process. Retain the recorded birth.
+    return identity["pid"] not in owned_children(proc_root)
 
 
 def phase(args, label, inputs, steps, report):
@@ -135,9 +168,18 @@ def phase(args, label, inputs, steps, report):
         )
         client, port = None, None
         try:
+            children_before = owned_children()
+            evidence["own_children_before_launch"] = sorted(children_before)
             handle = instance.start(install_atexit_hook=False)
             port = handle.port
-            evidence["owned_child"] = owned_child(args.gridcraft_cli, instance.native.workspace.private)
+            evidence["owned_child"] = {}
+            owned_child(
+                args.gridcraft_cli,
+                instance.native.workspace.private,
+                children_before,
+                evidence["owned_child"],
+                lambda: (args.output / "gridcraft-native-report.json").write_text(json.dumps(report, indent=2)),
+            )
             evidence["native_identity"] = instance.native.server_info
             evidence["input_receipts"] = instance.input_receipts
             client = McpClient(handle.mcp_url())
@@ -190,7 +232,7 @@ def phase(args, label, inputs, steps, report):
                 evidence["mcp_requests"] = client.counter
             try:
                 instance.stop()
-                if "owned_child" in evidence:
+                if evidence.get("owned_child", {}).get("pid") is not None:
                     check(report, child_released(evidence["owned_child"]), "owned official CLI child released")
                     evidence["owned_child_released"] = True
                 if port is not None:
@@ -227,7 +269,12 @@ def handoff(args, report):
     conflict = False
     try:
         store.publish(
-            source, channel_id="gridcraft-shot-manifest", asset_id="shots", format="xlsx", expected_head_revision=0
+            source,
+            channel_id="gridcraft-shot-manifest",
+            asset_id="shots",
+            format="xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            expected_head_revision=0,
         )
     except AssetSyncConflictError:
         conflict = True

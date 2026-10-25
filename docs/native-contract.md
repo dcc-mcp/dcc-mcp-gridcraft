@@ -50,6 +50,9 @@ inspect_workbook and save new XLSX/CSV. Input bytes remain unchanged. Regenerate
 XLSX bytes may differ because package metadata can change; scalar values and
 types must match exactly. Both CSV exports must match exact original bytes.
 
+The case first reads only /proc/self/task/*/children to prove direct ownership,
+then rechecks that ownership before each metadata read. Release is checked only
+against the own-child set; a departed or reused foreign PID is never inspected.
 The case proves each child by current-process parent PID, exact executable,
 argv `[CLI,mcp]`, its unique private cwd and Linux process birth ticks. The two
 identities must differ. It records metadata only after proving ownership and
