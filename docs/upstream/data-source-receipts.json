@@ -1,0 +1,26 @@
+[
+  {
+    "path": "crates/engine/src/cmd/inspect.rs",
+    "bytes": 7762,
+    "sha256": "d2dd3f0e7ab4a61db110ef07b7c40c8242916606f3739a3eab241d22a7880281",
+    "source": "https://github.com/storytold/gridcraft/blob/ac8da7d49cbeb4be6aa1ad5869f3d29fe2da8cd9/crates/engine/src/cmd/inspect.rs"
+  },
+  {
+    "path": "crates/engine/src/cmd/edit.rs",
+    "bytes": 90701,
+    "sha256": "80d0232c67a9e0f2ea6f952df0be6d7b132dc4cc7446b163094600e4fd9d02c2",
+    "source": "https://github.com/storytold/gridcraft/blob/ac8da7d49cbeb4be6aa1ad5869f3d29fe2da8cd9/crates/engine/src/cmd/edit.rs"
+  },
+  {
+    "path": "crates/xlsx/src/sheet_write.rs",
+    "bytes": 58446,
+    "sha256": "4d5cfe1cc60b2df444665f58dabb9a596e4205906be158fbe754d50242c78bee",
+    "source": "https://github.com/storytold/gridcraft/blob/ac8da7d49cbeb4be6aa1ad5869f3d29fe2da8cd9/crates/xlsx/src/sheet_write.rs"
+  },
+  {
+    "path": "crates/xlsx/src/csv.rs",
+    "bytes": 15608,
+    "sha256": "1f0eebee44ba0f2351e2020535fe835c02b7b67a33cffd924f0e6c847aa15f96",
+    "source": "https://github.com/storytold/gridcraft/blob/ac8da7d49cbeb4be6aa1ad5869f3d29fe2da8cd9/crates/xlsx/src/csv.rs"
+  }
+]
