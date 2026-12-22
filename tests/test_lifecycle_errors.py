@@ -37,6 +37,35 @@ def test_start_preserves_primary_identity_and_separate_cleanup_diagnostics(monke
     assert item.cleanup_errors == [{"phase": "start", "type": "RuntimeError", "message": "secondary native cleanup"}]
 
 
+def test_zero_process_handshake_failure_keeps_valueerror_without_replaying_start(monkeypatch):
+    primary, secondary = ValueError("handshake failed with no native process"), RuntimeError("native close failed")
+    calls = []
+
+    class StubNative:
+        state = "closed"
+
+        def list_tools(self):
+            calls.append("list_tools")
+            raise primary
+
+        def close(self):
+            calls.append("close")
+            raise secondary
+
+    item = object.__new__(server.GridCraftMcpServer)
+    item._handle = None
+    item.cleanup_errors = []
+    item.native = StubNative()
+    monkeypatch.setattr(server.AdapterReadinessBinder, "bind_headless", lambda *a, **k: calls.append("bind"))
+    monkeypatch.setattr(server.DccServerBase, "start", lambda *a, **k: calls.append("core_start"))
+    with pytest.raises(ValueError) as caught:
+        item.start()
+    assert caught.value is primary
+    assert calls == ["list_tools", "close"]
+    assert primary.dcc_mcp_cleanup_errors == item.cleanup_errors
+    assert item.cleanup_errors == [{"phase": "start", "type": "RuntimeError", "message": "native close failed"}]
+
+
 def test_constructor_retains_primary_and_cleanup_even_without_an_exposed_instance(monkeypatch, tmp_path):
     primary, secondary = ValueError("primary staged-input failure"), RuntimeError("secondary native cleanup")
     monkeypatch.setattr(
